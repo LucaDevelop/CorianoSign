@@ -1357,7 +1357,8 @@ class MainWindow(QMainWindow):
         self.tabs.addTab(verify_tab, "Verifica")
 
         # ===== TAB FIRMA ===== #
-        self.tabs.addTab(self._build_sign_tab(), "Firma")
+        self._sign_tab = self._build_sign_tab()
+        self.tabs.addTab(self._sign_tab, "Firma")
 
         self.status = self.statusBar()
 
@@ -1402,8 +1403,17 @@ class MainWindow(QMainWindow):
 
     def dropEvent(self, event) -> None:  # noqa: N802
         urls = event.mimeData().urls()
-        if urls:
-            self.analyze(urls[0].toLocalFile())
+        if not urls:
+            return
+        path = urls[0].toLocalFile()
+        if not path:
+            return
+        # instrada in base al tab attivo: nel tab Firma il file trascinato
+        # diventa il documento da firmare; altrimenti si avvia la verifica
+        if self.tabs.currentWidget() is getattr(self, "_sign_tab", None):
+            self._sign_set_file(path)
+        else:
+            self.analyze(path)
 
     def open_dialog(self) -> None:
         path, _ = QFileDialog.getOpenFileName(
@@ -1766,7 +1776,7 @@ class MainWindow(QMainWindow):
         frow = QHBoxLayout()
         self.btn_sign_open = QPushButton("📄  Scegli documento…")
         self.btn_sign_open.clicked.connect(self._sign_pick_file)
-        self.sign_path = QLabel("Nessun documento selezionato")
+        self.sign_path = QLabel("Nessun documento selezionato — o trascina qui un file")
         self.sign_path.setStyleSheet(f"color:{_MUTED};")
         frow.addWidget(self.btn_sign_open)
         frow.addWidget(self.sign_path, 1)
@@ -1936,6 +1946,12 @@ class MainWindow(QMainWindow):
             flt = "Tutti i file (*)"
         path, _ = QFileDialog.getOpenFileName(self, "Documento da firmare", "", flt)
         if not path:
+            return
+        self._sign_set_file(path)
+
+    def _sign_set_file(self, path: str) -> None:
+        """Imposta il documento da firmare (da dialog o da drag&drop)."""
+        if not path or not Path(path).is_file():
             return
         self._sign_src = path
         self.sign_path.setText(Path(path).name)
