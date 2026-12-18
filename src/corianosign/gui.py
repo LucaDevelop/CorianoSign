@@ -803,7 +803,9 @@ class SettingsDialog(QDialog):
         drow.addWidget(b_devmod)
         drow.addWidget(b_detect)
         dg.addRow("Libreria PKCS#11:", self._wrap_lay(drow))
-        note = QLabel("Per firmare col dispositivo scegli «Dispositivo» in "
+        note = QLabel("Se lasci vuoto il campo, i token più comuni (Bit4id — "
+                      "Aruba Key/Business Key/CNS — e OpenSC) vengono rilevati "
+                      "automaticamente. Per firmare scegli «Dispositivo» in "
                       "«Firma come» nella schermata di firma.")
         note.setStyleSheet(f"color:{_MUTED};")
         note.setWordWrap(True)

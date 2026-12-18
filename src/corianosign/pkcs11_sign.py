@@ -17,17 +17,75 @@ from __future__ import annotations
 import asyncio
 import io
 import os
+import sys
 from datetime import datetime
 from typing import Optional
 
-# possibili percorsi del modulo SoftHSM2 (dev); override con $PKCS11_MODULE
-_SOFTHSM_CANDIDATES = [
-    "/opt/homebrew/lib/softhsm/libsofthsm2.so",
-    "/usr/local/lib/softhsm/libsofthsm2.so",
-    "/usr/lib/softhsm/libsofthsm2.so",
-    "/usr/lib/x86_64-linux-gnu/softhsm/libsofthsm2.so",
-    r"C:\SoftHSM2\lib\softhsm2-x64.dll",
-]
+# Nomi delle librerie PKCS#11 dei token Bit4id (Aruba Key, InfoCert Business Key,
+# molte CNS). bit4xpki.dll è l'attuale; le altre coprono modelli/versioni diversi
+# (inp11lib per alcuni dispositivi recenti; bit4ipki/bit4opki/bit4cpki/bit4p11 più
+# vecchie). Su macOS/Linux l'analogo è lib...{.dylib,.so}.
+_BIT4ID_NAMES = ["bit4xpki", "inp11lib", "bit4ipki", "bit4opki", "bit4cpki",
+                 "bit4p11"]
+
+
+def _candidate_modules() -> list[str]:
+    """Percorsi plausibili della libreria PKCS#11, in ordine di PRIORITÀ.
+
+    Copre i middleware di firma più diffusi in Italia — **Bit4id** (Aruba Key,
+    Business Key, CNS) e **OpenSC** (CNS/CIE generico) — poi SoftHSM2 (solo
+    sviluppo) come ultima risorsa. Si usa il primo file che esiste; l'utente può
+    comunque forzare un percorso diverso dal campo «Libreria PKCS#11» del profilo.
+    """
+    plat = sys.platform
+    out: list[str] = []
+    if plat.startswith("win"):
+        windir = (os.environ.get("SystemRoot") or os.environ.get("windir")
+                  or r"C:\Windows")
+        pf = os.environ.get("ProgramFiles", r"C:\Program Files")
+        pf86 = os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")
+        sysdirs = [os.path.join(windir, "System32"),
+                   os.path.join(windir, "SysWOW64")]
+        for d in sysdirs:                           # Bit4id (le più comuni)
+            out += [os.path.join(d, f"{n}.dll") for n in _BIT4ID_NAMES]
+        for base in (pf, pf86):                     # Bit4id installato in Program Files
+            out.append(os.path.join(base, "Bit4id", "PKCS11", "bit4xpki.dll"))
+        for base in (pf, pf86):                     # OpenSC
+            out.append(os.path.join(base, "OpenSC Project", "OpenSC",
+                                    "pkcs11", "opensc-pkcs11.dll"))
+        out.append(r"C:\SoftHSM2\lib\softhsm2-x64.dll")   # sviluppo
+    elif plat == "darwin":
+        out += [                                    # Bit4id / app di firma italiane
+            "/usr/local/lib/libbit4xpki.dylib",
+            "/Library/Bit4id/pkcs11/libbit4xpki.dylib",
+            "/Applications/Firma4NG.app/Contents/Resources/libbit4xpki.dylib",
+        ]
+        out += [                                    # OpenSC
+            "/Library/OpenSC/lib/opensc-pkcs11.so",
+            "/usr/local/lib/opensc-pkcs11.so",
+            "/opt/homebrew/lib/opensc-pkcs11.so",
+        ]
+        out += [                                    # SoftHSM (sviluppo)
+            "/opt/homebrew/lib/softhsm/libsofthsm2.so",
+            "/usr/local/lib/softhsm/libsofthsm2.so",
+        ]
+    else:  # linux e altri unix
+        out += [                                    # Bit4id
+            "/usr/lib/libbit4xpki.so",
+            "/usr/lib/bit4id/pkcs11/libbit4xpki.so",
+        ]
+        out += [                                    # OpenSC
+            "/usr/lib/x86_64-linux-gnu/opensc-pkcs11.so",
+            "/usr/lib/opensc-pkcs11.so",
+            "/usr/lib64/opensc-pkcs11.so",
+            "/usr/local/lib/opensc-pkcs11.so",
+        ]
+        out += [                                    # SoftHSM (sviluppo)
+            "/usr/lib/softhsm/libsofthsm2.so",
+            "/usr/lib/x86_64-linux-gnu/softhsm/libsofthsm2.so",
+            "/usr/local/lib/softhsm/libsofthsm2.so",
+        ]
+    return out
 
 
 class Pkcs11Error(RuntimeError):
@@ -35,11 +93,16 @@ class Pkcs11Error(RuntimeError):
 
 
 def default_module() -> Optional[str]:
-    """Modulo PKCS#11: $PKCS11_MODULE, altrimenti SoftHSM se presente."""
+    """Libreria PKCS#11 da usare quando il profilo non ne indica una.
+
+    Priorità: ``$PKCS11_MODULE`` esplicito, poi il primo middleware noto
+    installato (Bit4id, OpenSC, …), infine SoftHSM2 (sviluppo). Ritorna None se
+    non trova nulla: allora l'utente deve indicare il percorso a mano.
+    """
     env = os.environ.get("PKCS11_MODULE")
     if env and os.path.exists(env):
         return env
-    for p in _SOFTHSM_CANDIDATES:
+    for p in _candidate_modules():
         if os.path.exists(p):
             return p
     return None
